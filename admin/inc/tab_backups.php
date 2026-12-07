@@ -45,6 +45,11 @@ $backup_next = backup_next_run($backup, $backup_status, $backup_now);
                 <input id="backup-chat" type="text" name="chat_id" maxlength="33" value="<?= h($backup['chat_id']) ?>" placeholder="123456789, -100… или @канал">
                 <div class="set-d">Для личного чата сначала нажмите «Старт» у бота. Для группы или канала дайте боту право отправлять файлы.</div>
             </div>
+            <div>
+                <label for="backup-topic">Topic ID</label>
+                <input id="backup-topic" type="text" name="topic_id" inputmode="numeric" pattern="[1-9][0-9]*" value="<?= h($backup['topic_id'] ?? '') ?>" placeholder="Необязательно">
+                <div class="set-d">ID темы в указанном чате. Оставьте пустым для отправки по Chat ID.</div>
+            </div>
         </div>
         <div class="row">
             <div>

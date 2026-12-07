@@ -21,6 +21,7 @@ function backup_settings(): array {
         'reports' => true,
         'bot_token' => '',
         'chat_id' => '',
+        'topic_id' => null,
         'password' => '',
     ], backup_read_state('options.json'));
 }
@@ -44,6 +45,12 @@ function backup_save_settings(array $input): void {
     if ($options['chat_id'] !== '' && !preg_match('/\A(?:-?[1-9]\d{0,19}|@[A-Za-z0-9_]{5,32})\z/', $options['chat_id'])) {
         throw new RuntimeException('Укажите числовой ID чата или @username канала.');
     }
+    $topic = $input['topic_id'] ?? '';
+    if (is_string($topic)) $topic = trim($topic);
+    $topic_id = $topic === '' ? null : filter_var($topic, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+    if ($topic_id === false) throw new RuntimeException('Укажите положительное целое число в поле Topic ID.');
+    $options['topic_id'] = $topic_id;
+
     if ($options['telegram'] && ($options['bot_token'] === '' || $options['chat_id'] === '')) {
         throw new RuntimeException('Для отправки файлов в Telegram укажите токен бота и чат.');
     }
@@ -200,10 +207,12 @@ function backup_create_archive(array $options, string $work, int $now): string {
 }
 
 function backup_telegram_send(array $options, string $method, array $fields, int $timeout): void {
+    $destination = ['chat_id' => $options['chat_id']];
+    if ($options['topic_id'] !== null) $destination['message_thread_id'] = $options['topic_id'];
     $curl = curl_init('https://api.telegram.org/bot' . $options['bot_token'] . '/' . $method);
     curl_setopt_array($curl, [
         CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => ['chat_id' => $options['chat_id']] + $fields,
+        CURLOPT_POSTFIELDS => $destination + $fields,
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_CONNECTTIMEOUT => 10,
         CURLOPT_TIMEOUT => $timeout,
@@ -215,7 +224,7 @@ function backup_telegram_send(array $options, string $method, array $fields, int
     if ($error) throw new RuntimeException('Ошибка соединения с Telegram (cURL ' . $error . ').');
     $data = json_decode((string) $response, true);
     if ($code !== 200 || empty($data['ok'])) {
-        $messages = [400 => 'Проверьте Chat ID и доступ бота к чату.', 401 => 'Проверьте токен бота.', 403 => 'Разрешите боту отправлять сообщения в этот чат.'];
+        $messages = [400 => 'Проверьте Chat ID, Topic ID (если указан) и доступ бота к чату.', 401 => 'Проверьте токен бота.', 403 => 'Разрешите боту отправлять сообщения в этот чат.'];
         throw new RuntimeException('Telegram вернул HTTP ' . $code . '. ' . ($messages[$code] ?? 'Попробуйте запустить бекап ещё раз.'));
     }
 }
