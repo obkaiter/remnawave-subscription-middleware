@@ -102,7 +102,7 @@ fi
 echo "-> Установка зависимостей (если ещё нет)..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-PKGS="php-fpm php-cli php-sqlite3 php-mysql php-curl php-mbstring php-xml python3 python3-yaml git openssl curl unzip gnupg2 ca-certificates lsb-release certbot"
+PKGS="php-fpm php-cli php-sqlite3 php-mysql php-curl php-mbstring php-xml php-zip mariadb-client python3 python3-yaml git openssl curl unzip gnupg2 ca-certificates lsb-release certbot"
 [ "$DB_MODE" = "2" ] && PKGS="$PKGS mariadb-server"
 [ "$CERT_MODE" = "2" ] && PKGS="$PKGS python3-certbot-dns-cloudflare"
 apt-get install -y $PKGS >/dev/null
@@ -201,9 +201,12 @@ mkdir -p "$DEST"
 if [ "$SRC_DIR" != "$DEST" ]; then cp -r "$SRC_DIR/." "$DEST/"; fi
 rm -f "$DEST/install.sh"
 mkdir -p "$DEST/data"
+if ! sh "${SRC_DIR}/tools/install_backup_timer.sh" "$DEST"; then
+  echo '!! Не удалось запустить таймер бекапов. См. раздел «Бекапы» в INSTALL.md.' >&2
+fi
 chown -R www-data:www-data "$DEST"
-find "$DEST" -type d -exec chmod 755 {} \;
-find "$DEST" -type f -exec chmod 644 {} \;
+find "$DEST" -path "$DEST/data/backups" -prune -o -type d -exec chmod 755 {} \;
+find "$DEST" -path "$DEST/data/backups" -prune -o -type f -exec chmod 644 {} \;
 chmod 775 "$DEST/data"
 
 DB_JSON=""

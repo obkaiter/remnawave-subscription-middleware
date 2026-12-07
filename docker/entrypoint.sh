@@ -20,18 +20,20 @@ chown -R www-data:www-data "$DEST/data"
 # also prevents overlap with manual/cron invocations.
 su -s /bin/sh www-data -c 'php /var/www/html/tools/globalkeys_worker.php --daemon' &
 GKI=$!
+su -s /bin/sh www-data -c 'while :; do php /var/www/html/tools/backup_worker.php; sleep 30; done' &
+BACKUP=$!
 
-# Запускаем php-fpm и nginx под простым присмотром: если любой из них падает,
+# Запускаем сервисы под простым присмотром: если один из них падает,
 # выходим с ошибкой, чтобы docker (restart) перезапустил контейнер, а не висел с 502.
 php-fpm -F &
 FPM=$!
 nginx -g 'daemon off;' &
 NGINX=$!
 
-while kill -0 "$FPM" 2>/dev/null && kill -0 "$NGINX" 2>/dev/null && kill -0 "$GKI" 2>/dev/null; do
+while kill -0 "$FPM" 2>/dev/null && kill -0 "$NGINX" 2>/dev/null && kill -0 "$GKI" 2>/dev/null && kill -0 "$BACKUP" 2>/dev/null; do
   sleep 5
 done
 
-echo "submw: один из процессов завершился (fpm=$FPM nginx=$NGINX), выхожу для перезапуска контейнера" >&2
-kill "$FPM" "$NGINX" "$GKI" 2>/dev/null || true
+echo 'submw: один из сервисов завершился, выхожу для перезапуска контейнера' >&2
+kill "$FPM" "$NGINX" "$GKI" "$BACKUP" 2>/dev/null || true
 exit 1

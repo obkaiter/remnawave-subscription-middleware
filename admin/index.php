@@ -633,9 +633,42 @@ if (isset($_GET['ajax']) && is_auth()) {
     exit();
 }
 
+if (isset($_GET['backup_download'])) {
+    if (!is_string($_GET['csrf'] ?? null) || !csrf_ok_get()) { http_response_code(400); exit('CSRF'); }
+    $name = is_string($_GET['backup_download']) ? $_GET['backup_download'] : '';
+    $path = backup_archive_path($name);
+    $file = $path === null ? false : @fopen($path, 'rb');
+    if (!$file) { http_response_code(404); exit('Архив не найден.'); }
+    session_write_close();
+    header('Content-Type: application/zip');
+    header('Content-Disposition: attachment; filename="' . $name . '"');
+    header('Content-Length: ' . fstat($file)['size']);
+    header('Cache-Control: private, no-store');
+    fpassthru($file);
+    fclose($file);
+    exit();
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && is_auth()) {
     if (!csrf_ok()) { http_response_code(400); die('CSRF'); }
     $action = $_POST['action'] ?? '';
+
+    if ($action === 'backup_save' || $action === 'backup_run') {
+        try {
+            if ($action === 'backup_save') {
+                backup_save_settings($_POST);
+                flash('Настройки бекапов сохранены.');
+            } else {
+                backup_request();
+                flash('Бекап поставлен в очередь. Обновите страницу, чтобы увидеть результат.');
+            }
+        } catch (JsonException $e) {
+            flash('Не удалось сохранить настройки. Проверьте введённые данные.');
+        } catch (RuntimeException $e) {
+            flash($e->getMessage());
+        }
+        header('Location: index.php?tab=backups'); exit();
+    }
 
     if ($action === 'save_clod') {
         set_setting('chan_enabled',      isset($_POST['chan_enabled']) ? '1' : '0');
@@ -1658,6 +1691,7 @@ $wh_url        = ($mirror !== '' ? ('https://' . $mirror . '/webhook.php') : '/w
 
 $tab_titles = ['users' => 'Пользователи', 'branding' => 'Брендинг', 'connection' => 'Подключение', 'webhooks' => 'Вебхуки', 'subst' => 'Грейс-сквад для истёкших', 'headers' => 'Заголовки приложений', 'rules' => 'Правила ответа по приложению', 'hwid' => 'HWID — заблокированные', 'overrides' => 'Оверрайды', 'reqlog' => 'Лог запросов', 'whlog' => 'Лог вебхуков', 'whlog_other' => 'Лог вебхуков', 'fwdlog' => 'Лог пересылки', 'grace_users' => 'Грейс-юзеры', 'sysinfo' => 'О системе', 'update' => 'Обновление', 'migrate' => 'База данных', 'chat' => 'Чат поддержки', 'squad_configs' => 'Доп. конфиги (простые)', 'wg_pool' => 'WG / AWG конфиги', 'addsub' => 'Слияние подписок', 'clod' => 'Защищённый канал (Clod Clash)'];
 $tab_titles['globalkeys'] = 'Ключи';
+$tab_titles['backups'] = 'Бекапы';
 $tab_title  = $tab_titles[$tab] ?? 'Админка';
 $bc_now = json_decode((string) setting('brand_cache', '{}'), true);
 if (!is_array($bc_now)) $bc_now = [];
@@ -1825,6 +1859,7 @@ $nav = [
     'sysinfo'   => ['О системе', '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0" /> <path d="M12 9h.01" /> <path d="M11 12h1v4h1" />'],
     'update'    => ['Обновление', '<path d="M12 13v8l-4-4" /> <path d="m12 21 4-4" /> <path d="M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284" />'],
     'migrate'   => ['База данных', '<ellipse cx="12" cy="5" rx="9" ry="3" /> <path d="M3 5V19A9 3 0 0 0 21 19V5" /> <path d="M3 12A9 3 0 0 0 21 12" />'],
+    'backups'   => ['Бекапы', '<rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />'],
     'chat'      => ['Чат поддержки', '<path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" /> <path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1" />'],
 ];
 ?>
@@ -1835,7 +1870,7 @@ $nav_sections = [
     ['l' => 'Вебхуки',          'coll' => true,  'k' => 'wh',     'items' => forward_enabled() ? ['webhooks', 'fwdlog', 'whlog'] : ['webhooks', 'whlog']],
     ['l' => 'Грейс',            'coll' => true,  'k' => 'grace',  'items' => ['subst', 'grace_users']],
     ['l' => 'Доступ / подмена', 'coll' => true,  'k' => 'access', 'items' => ['rules', 'hwid', 'overrides', 'globalkeys', 'squad_configs', 'wg_pool', 'addsub', 'clod']],
-    ['l' => 'Обслуживание',     'coll' => false, 'k' => 'maint',  'items' => ['sysinfo', 'update', 'migrate']],
+    ['l' => 'Обслуживание',     'coll' => false, 'k' => 'maint',  'items' => ['sysinfo', 'update', 'migrate', 'backups']],
 ];
 function submw_ui_cookie() {
     static $m = null;
@@ -1992,6 +2027,9 @@ window.addEventListener('pagehide',function(){lock=0;save();});})();</script>
     <?php include __DIR__ . '/inc/tab_grace_users.php'; ?>
 <?php elseif ($tab === 'migrate'): ?>
     <?php include __DIR__ . '/inc/tab_migrate.php'; ?>
+
+<?php elseif ($tab === 'backups'): ?>
+    <?php include __DIR__ . '/inc/tab_backups.php'; ?>
 
 <?php elseif ($tab === 'sysinfo'): ?>
     <?php include __DIR__ . '/inc/tab_sysinfo.php'; ?>

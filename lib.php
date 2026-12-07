@@ -28,3 +28,4 @@ require_once __DIR__ . '/lib/chan.php';
 require_once __DIR__ . '/lib/chanmw.php';
 require_once __DIR__ . '/lib/clientver.php';
 require_once __DIR__ . '/lib/gc.php';
+require_once __DIR__ . '/lib/backups.php';

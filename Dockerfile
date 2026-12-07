@@ -7,8 +7,8 @@ ENV SUBMW_DOCKER=1 SUBMW_VERSION=${SUBMW_VERSION}
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
-        nginx curl unzip libcurl4-openssl-dev libsqlite3-dev libonig-dev libxml2-dev python3 python3-yaml; \
-    docker-php-ext-install -j"$(nproc)" pdo_sqlite pdo_mysql curl mbstring dom; \
+        nginx curl unzip libcurl4-openssl-dev libsqlite3-dev libonig-dev libxml2-dev libzip-dev mariadb-client python3 python3-yaml; \
+    docker-php-ext-install -j"$(nproc)" pdo_sqlite pdo_mysql curl mbstring dom zip; \
     if ! php -m | grep -qi '^sodium$'; then \
         apt-get install -y --no-install-recommends libsodium-dev; \
         docker-php-ext-install -j"$(nproc)" sodium; \
