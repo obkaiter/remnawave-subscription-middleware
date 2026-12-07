@@ -5,6 +5,8 @@ $backup_request = backup_read_state('request.json');
 $backup_files = backup_archives();
 $backup_now = time();
 $backup_next = backup_next_run($backup, $backup_status, $backup_now);
+$restore_status = backup_read_state('restore.json');
+$restore_pending = in_array($restore_status['state'] ?? '', ['queued', 'running'], true);
 ?>
 <div class="card">
     <h2>Расписание</h2>
@@ -61,6 +63,79 @@ $backup_next = backup_next_run($backup, $backup_status, $backup_now);
         </div>
         <button type="submit">Сохранить настройки</button>
     </form>
+</div>
+
+<div class="card">
+    <h2>Восстановление из ZIP</h2>
+    <p class="muted">Данные прослойки вернутся к состоянию на момент бекапа. Прежняя база будет доступна для отката.</p>
+    <?php if ($restore_pending): ?>
+        <p role="status"><?= $restore_status['state'] === 'queued' ? 'Восстановление в очереди.' : 'Идёт восстановление базы.' ?></p>
+        <p><a href="?tab=backups">Проверить статус</a></p>
+    <?php else: ?>
+        <?php if (!empty($restore_status['message'])): ?>
+            <p role="status" class="<?= $restore_status['state'] === 'failed' ? 'warn' : 'muted' ?>"><?= h($restore_status['message']) ?></p>
+        <?php endif; ?>
+        <form id="backupRestoreForm" method="post" action="?backup_restore_queue=1" data-csrf="<?= h($token) ?>" data-limit="<?= BACKUP_RESTORE_UPLOAD_MAX ?>" data-chunk="<?= BACKUP_RESTORE_CHUNK ?>">
+            <div class="row">
+                <div><label for="restore-file">ZIP-архив, до 256 МБ</label><input id="restore-file" type="file" accept=".zip,application/zip" required></div>
+                <div><label for="restore-password">Пароль архива</label><input id="restore-password" type="password" name="zip_password" autocomplete="new-password" placeholder="Если архив защищён"></div>
+            </div>
+            <?php if (db_driver() === 'mysql'): ?>
+                <p class="muted">Создайте пустую базу на текущем сервере MySQL/MariaDB и пользователя с правами только на неё.</p>
+                <div class="row">
+                    <div><label for="restore-mysql-name">Новая база</label><input id="restore-mysql-name" name="mysql_name" maxlength="64" placeholder="submwrestore" required></div>
+                    <div><label for="restore-mysql-user">Пользователь БД</label><input id="restore-mysql-user" name="mysql_user" required></div>
+                    <div><label for="restore-mysql-pass">Пароль пользователя БД</label><input id="restore-mysql-pass" name="mysql_password" type="password" autocomplete="new-password"></div>
+                </div>
+            <?php endif; ?>
+            <p><label><input type="checkbox" name="restore_options" value="1"> Восстановить расписание и получателя Telegram из архива</label></p>
+            <button class="danger" type="submit">Восстановить из ZIP</button>
+            <p id="backupRestoreStatus" role="status" aria-live="polite" class="muted"></p>
+        </form>
+        <script>
+        (() => {
+            const form = document.getElementById('backupRestoreForm');
+            const status = document.getElementById('backupRestoreStatus');
+            const button = form.querySelector('button[type=submit]');
+            const headers = {'X-CSRF-Token': form.dataset.csrf};
+            async function post(action, body) {
+                const response = await fetch('index.php?' + action, {method: 'POST', headers, body});
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.ok) throw new Error(data.error || 'Не удалось загрузить ZIP. Проверьте соединение и обновите страницу.');
+                return data;
+            }
+            form.addEventListener('submit', event => {
+                event.preventDefault();
+                const file = document.getElementById('restore-file').files[0];
+                if (!file || !file.size || file.size > Number(form.dataset.limit)) {
+                    status.textContent = 'Выберите ZIP-архив размером до 256 МБ.';
+                    return;
+                }
+                uiConfirm('Восстановить состояние прослойки на момент выбранного бекапа?', async () => {
+                    button.disabled = true;
+                    const options = new URLSearchParams(new FormData(form));
+                    options.set('size', file.size);
+                    try {
+                        const chunk = Number(form.dataset.chunk);
+                        let uploadId = '';
+                        for (let offset = 0; offset < file.size; offset += chunk) {
+                            status.textContent = 'Загрузка ZIP… ' + Math.floor(100 * offset / file.size) + '%';
+                            const response = await post('backup_restore_chunk=' + offset + '&upload_id=' + encodeURIComponent(uploadId), file.slice(offset, offset + chunk));
+                            uploadId = response.upload_id;
+                        }
+                        options.set('upload_id', uploadId);
+                        status.textContent = 'ZIP загружен. Ставлю восстановление в очередь.';
+                        await post('backup_restore_queue=1', options);
+                        window.location.assign('index.php?tab=backups');
+                    } catch (error) {
+                        status.textContent = error.message;
+                        button.disabled = false;
+                    }
+                }, 'Восстановить', true);
+            });
+        })();
+        </script>
+    <?php endif; ?>
 </div>
 
 <div class="card">

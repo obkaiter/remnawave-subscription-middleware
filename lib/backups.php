@@ -12,8 +12,8 @@ function backup_ensure_dir(string $dir): void {
     }
 }
 
-function backup_settings(): array {
-    return array_replace([
+function backup_default_settings(): array {
+    return [
         'enabled' => false,
         'interval_hours' => 24,
         'keep' => 7,
@@ -23,7 +23,16 @@ function backup_settings(): array {
         'chat_id' => '',
         'topic_id' => null,
         'password' => '',
-    ], backup_read_state('options.json'));
+    ];
+}
+
+function backup_options_file(): string {
+    $id = cfg()['backup_restore_options'] ?? '';
+    return is_string($id) && preg_match('/\A[a-f0-9]{32}\z/', $id) ? 'restore-' . $id . '/options.json' : 'options.json';
+}
+
+function backup_settings(): array {
+    return array_replace(backup_default_settings(), backup_read_state(backup_options_file()));
 }
 
 function backup_save_settings(array $input): void {
@@ -59,17 +68,18 @@ function backup_save_settings(array $input): void {
     if ($password !== '') $options['password'] = $password;
     if (isset($input['clear_password'])) $options['password'] = '';
 
-    backup_write_state('options.json', $options);
+    backup_write_state(backup_options_file(), $options);
 }
 
 function backup_write_state(string $file, array $value): void {
-    $dir = backup_dir();
+    $path = backup_dir() . '/' . $file;
+    $dir = dirname($path);
     backup_ensure_dir($dir);
     $temp = @tempnam($dir, '.state-');
     if ($temp === false) throw new RuntimeException('Не удалось подготовить файл состояния бекапов.');
     try {
         $json = json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-        if (@file_put_contents($temp, $json) !== strlen($json) || !@rename($temp, $dir . '/' . $file)) {
+        if (@file_put_contents($temp, $json) !== strlen($json) || !@rename($temp, $path)) {
             throw new RuntimeException('Не удалось записать состояние бекапов.');
         }
     } finally {
@@ -111,35 +121,42 @@ function backup_archives(): array {
     return $archives;
 }
 
-function backup_mysql_dump(array $config, string $work): void {
-    $binary = null;
+function backup_mysql_binary(array $clients): ?string {
     $suffix = PHP_OS_FAMILY === 'Windows' ? '.exe' : '';
-    foreach (['mariadb-dump', 'mysqldump'] as $client) {
+    foreach ($clients as $client) {
         foreach (explode(PATH_SEPARATOR, (string) getenv('PATH')) as $path) {
             if ($path === '') continue;
             $candidate = $path . DIRECTORY_SEPARATOR . $client . $suffix;
             if (is_file($candidate) && is_executable($candidate)) {
-                $binary = $candidate;
-                break 2;
+                return $candidate;
             }
         }
     }
-    if ($binary === null || !function_exists('proc_open')) {
-        throw new RuntimeException('Для бекапа MySQL/MariaDB нужен mariadb-dump или mysqldump и доступ к proc_open.');
-    }
+    return null;
+}
 
+function backup_mysql_defaults(array $config, string $work): string {
     $defaults = $work . '/database.cnf';
     $settings = ['host' => $config['host'], 'port' => $config['port'] ?? 3306, 'user' => $config['user'], 'password' => $config['pass']];
     $contents = "[client]\n";
     foreach ($settings as $key => $value) $contents .= $key . '="' . addcslashes((string) $value, "\\\"\n\r\t") . "\"\n";
-    if (@file_put_contents($defaults, $contents) !== strlen($contents)) throw new RuntimeException('Не удалось записать параметры экспорта базы.');
+    if (@file_put_contents($defaults, $contents) !== strlen($contents)) throw new RuntimeException('Не удалось записать параметры подключения к базе.');
     @chmod($defaults, 0600);
+    return $defaults;
+}
+
+function backup_mysql_dump(array $config, string $work): void {
+    $binary = backup_mysql_binary(['mariadb-dump', 'mysqldump']);
+    if ($binary === null || !function_exists('proc_open')) {
+        throw new RuntimeException('Для бекапа MySQL/MariaDB нужен mariadb-dump или mysqldump и доступ к proc_open.');
+    }
+    $defaults = backup_mysql_defaults($config, $work);
 
     $command = [$binary, '--defaults-file=' . $defaults, '--single-transaction', '--quick', '--hex-blob',
         '--no-tablespaces', '--skip-add-locks', '--default-character-set=utf8mb4'];
     $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
     // Oracle MySQL otherwise records server-wide GTID data alongside the application schema.
-    if ($client === 'mysqldump') {
+    if (str_starts_with(basename($binary), 'mysqldump')) {
         $version_check = @proc_open([$binary, '--no-defaults', '--version'], [1 => ['pipe', 'w'], 2 => ['file', $null, 'w']], $pipes);
         if (!is_resource($version_check)) throw new RuntimeException('Не удалось определить версию mysqldump.');
         $version = stream_get_contents($pipes[1]);
@@ -164,6 +181,7 @@ function backup_mysql_dump(array $config, string $work): void {
 function backup_create_archive(array $options, string $work, int $now): string {
     if (!class_exists('ZipArchive')) throw new RuntimeException('Для создания бекапов установите расширение PHP zip.');
     $config = cfg();
+    unset($config['backup_restore_id'], $config['backup_restore_options']);
     $driver = db_driver();
     if ($driver === 'sqlite' && !is_file(($config['db']['path'] ?? '') ?: default_db_path())) {
         throw new RuntimeException('Файл SQLite не найден. Проверьте путь к базе.');
@@ -187,7 +205,9 @@ function backup_create_archive(array $options, string $work, int $now): string {
         $ok = $zip->addFile($work . '/' . $database, $database)
             && $zip->addFromString('config.php', "<?php\n\nreturn " . var_export($config, true) . ";\n")
             && $zip->addFromString('backup-options.json', json_encode($options, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
-        foreach (glob(brand_dir() . '/brand_logo.*') ?: [] as $logo) {
+        $restored_logo = brand_restored_logo(service_brand()['logo_file']);
+        $logos = $restored_logo !== null ? [$restored_logo] : (glob(brand_dir() . '/brand_logo.*') ?: []);
+        foreach ($logos as $logo) {
             $contents = @file_get_contents($logo);
             if ($contents !== false) $ok = $zip->addFromString('admin/assets/' . basename($logo), $contents) && $ok;
         }

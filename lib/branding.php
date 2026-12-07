@@ -56,11 +56,18 @@ function remnawave_panel_headers(&$error = '') {
 
 function brand_dir() { return dirname(__DIR__) . '/admin/assets'; }
 
+function brand_restored_logo(string $url): ?string {
+    if (!preg_match('/\Aindex\.php\?restored_logo=([a-f0-9]{32})\.(png|jpg|gif|webp|svg|ico)\z/', $url, $match)) return null;
+    $path = backup_dir() . '/restore-' . $match[1] . '/brand_logo.' . $match[2];
+    return is_file($path) ? $path : null;
+}
+
 // Файл логотипа записан в кэше, но физически отсутствует (например, после
 // обновления docker-образа assets не в томе) — сигнал перекачать логотип.
 function brand_logo_missing($cache) {
     $lf = (string) ($cache['logo_file'] ?? '');
     if ($lf === '') return false;
+    if (str_starts_with($lf, 'index.php?restored_logo=')) return brand_restored_logo($lf) === null;
     $full = dirname(brand_dir()) . '/' . $lf;
     return !is_file($full);
 }

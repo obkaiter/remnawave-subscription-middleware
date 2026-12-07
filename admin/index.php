@@ -633,6 +633,49 @@ if (isset($_GET['ajax']) && is_auth()) {
     exit();
 }
 
+if (isset($_GET['restored_logo'])) {
+    $logo = is_string($_GET['restored_logo']) ? brand_restored_logo('index.php?restored_logo=' . $_GET['restored_logo']) : null;
+    if ($logo === null) { http_response_code(404); exit(); }
+    $mime = ['png' => 'image/png', 'jpg' => 'image/jpeg', 'gif' => 'image/gif', 'webp' => 'image/webp', 'svg' => 'image/svg+xml', 'ico' => 'image/x-icon'];
+    session_write_close();
+    header('Content-Type: ' . $mime[pathinfo($logo, PATHINFO_EXTENSION)]);
+    header("Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'");
+    header('X-Content-Type-Options: nosniff');
+    header('Cache-Control: private, max-age=86400');
+    readfile($logo);
+    exit();
+}
+
+if (isset($_GET['backup_restore_chunk']) || isset($_GET['backup_restore_queue'])) {
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST' || !hash_equals(csrf_token(), $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Сессия истекла. Обновите страницу.'], JSON_UNESCAPED_UNICODE);
+        exit();
+    }
+    try {
+        $data = ['ok' => true];
+        if (isset($_GET['backup_restore_chunk'])) {
+            $offset = filter_var($_GET['backup_restore_chunk'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => BACKUP_RESTORE_UPLOAD_MAX]]);
+            if ($offset === false) throw new RuntimeException('Неверная позиция в ZIP.');
+            $body = file_get_contents('php://input', false, null, 0, BACKUP_RESTORE_CHUNK + 1);
+            $upload_id = is_string($_GET['upload_id'] ?? null) ? $_GET['upload_id'] : '';
+            $data['upload_id'] = backup_restore_upload($offset, (string) $body, $upload_id);
+        } else {
+            backup_restore_queue($_POST);
+        }
+        echo json_encode($data);
+    } catch (RuntimeException $e) {
+        http_response_code(400);
+        echo json_encode(['error' => $e->getMessage()], JSON_UNESCAPED_UNICODE);
+    } catch (Throwable $e) {
+        http_response_code(500);
+        echo json_encode(['error' => 'Не удалось подготовить восстановление.'], JSON_UNESCAPED_UNICODE);
+    }
+    exit();
+}
+
 if (isset($_GET['backup_download'])) {
     if (!is_string($_GET['csrf'] ?? null) || !csrf_ok_get()) { http_response_code(400); exit('CSRF'); }
     $name = is_string($_GET['backup_download']) ? $_GET['backup_download'] : '';
